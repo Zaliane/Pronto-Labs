@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 
@@ -32,12 +32,20 @@ export default function SignupPage() {
   const [loading, setLoading] = useState(false);
   const strength = getStrength(password);
 
+  // Redirect to dashboard if already logged in
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (session) router.push("/dashboard");
+    });
+  }, [router]);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
     setMessage("");
     setLoading(true);
-    const { error: authError } = await supabase.auth.signUp({
+
+    const { data, error: authError } = await supabase.auth.signUp({
       email,
       password,
       options: {
@@ -45,17 +53,30 @@ export default function SignupPage() {
         emailRedirectTo: `${window.location.origin}/auth/callback`,
       },
     });
-    setLoading(false);
+
     if (authError) {
+      setLoading(false);
       setError(authError.message);
+      return;
+    }
+
+    // Insert agency record using the new user's ID
+    if (data.user) {
+      await supabase.from("agencies").insert({
+        id: data.user.id,
+        name: agencyName,
+        email,
+      });
+    }
+
+    setLoading(false);
+
+    // If email confirmation is disabled, session is created immediately
+    const { data: { session } } = await supabase.auth.getSession();
+    if (session) {
+      router.push("/onboarding");
     } else {
-      // If email confirmation is disabled, session is created immediately
-      const { data: { session } } = await supabase.auth.getSession();
-      if (session) {
-        router.push("/dashboard");
-      } else {
-        setMessage("Check your email to confirm your account, then sign in.");
-      }
+      setMessage("Check your email to confirm your account, then sign in.");
     }
   }
 
@@ -75,7 +96,6 @@ export default function SignupPage() {
           }}
         />
 
-        {/* Logo */}
         <a href="/" className="relative flex items-center gap-2.5">
           <div className="flex items-center justify-center bg-sky-500 flex-shrink-0" style={{ width: 32, height: 32, borderRadius: 8 }}>
             <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
@@ -88,7 +108,6 @@ export default function SignupPage() {
           </span>
         </a>
 
-        {/* Centre statement */}
         <div className="relative">
           <h2
             className="text-white font-semibold mb-4 leading-[1.1]"
@@ -101,7 +120,6 @@ export default function SignupPage() {
           </p>
         </div>
 
-        {/* Bottom stats */}
         <div className="relative flex items-end gap-10">
           {[
             { value: "2 min", label: "avg response time" },
@@ -138,7 +156,6 @@ export default function SignupPage() {
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            {/* Agency name */}
             <div>
               <label className="block font-medium text-[#374151] mb-1.5" style={{ fontSize: "13px" }}>
                 Agency name
@@ -149,6 +166,7 @@ export default function SignupPage() {
                 autoComplete="organization"
                 value={agencyName}
                 onChange={(e) => setAgencyName(e.target.value)}
+                required
                 className="w-full border border-[#E5E7EB] text-[#1C1C1E] placeholder-[#9CA3AF] transition-all"
                 style={{ borderRadius: 8, padding: "10px 14px", fontSize: 14, outline: "none" }}
                 onFocus={(e) => { e.target.style.borderColor = "#0EA5E9"; e.target.style.boxShadow = "0 0 0 3px rgba(14,165,233,0.15)"; }}
@@ -156,7 +174,6 @@ export default function SignupPage() {
               />
             </div>
 
-            {/* Email */}
             <div>
               <label className="block font-medium text-[#374151] mb-1.5" style={{ fontSize: "13px" }}>
                 Email
@@ -175,7 +192,6 @@ export default function SignupPage() {
               />
             </div>
 
-            {/* Password */}
             <div>
               <label className="block font-medium text-[#374151] mb-1.5" style={{ fontSize: "13px" }}>
                 Password
@@ -187,6 +203,7 @@ export default function SignupPage() {
                   autoComplete="new-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  required
                   className="w-full border border-[#E5E7EB] text-[#1C1C1E] placeholder-[#9CA3AF] transition-all pr-10"
                   style={{ borderRadius: 8, padding: "10px 14px", fontSize: 14, outline: "none" }}
                   onFocus={(e) => { e.target.style.borderColor = "#0EA5E9"; e.target.style.boxShadow = "0 0 0 3px rgba(14,165,233,0.15)"; }}
@@ -210,16 +227,12 @@ export default function SignupPage() {
                 </button>
               </div>
 
-              {/* Strength bar */}
               {password.length > 0 && (
                 <div className="mt-2">
                   <div className="w-full h-[3px] rounded-full overflow-hidden" style={{ backgroundColor: "#E5E7EB" }}>
                     <div
                       className="h-full rounded-full transition-all duration-300"
-                      style={{
-                        width: `${(strength.score / 4) * 100}%`,
-                        backgroundColor: strength.color,
-                      }}
+                      style={{ width: `${(strength.score / 4) * 100}%`, backgroundColor: strength.color }}
                     />
                   </div>
                   {strength.label && (

@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
+import { supabase } from "@/lib/supabase";
 
 type Status = "auto-responded" | "needs-review" | "viewing-booked" | "low-priority";
 
@@ -153,11 +155,71 @@ const NAV_ITEMS = [
 const today = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
 export default function DashboardPage() {
-  const [selectedId, setSelectedId] = useState(1);
+  const router = useRouter();
+  const [checking, setChecking] = useState(true);
+  const [agencyName, setAgencyName] = useState("My Agency");
+  const [enquiries, setEnquiries] = useState<Enquiry[]>(ENQUIRIES);
+  const [selectedId, setSelectedId] = useState<number>(ENQUIRIES[0].id);
   const [activeFilter, setActiveFilter] = useState<string>("All");
   const [activeNav, setActiveNav] = useState("Enquiries");
 
-  const selected = ENQUIRIES.find((e) => e.id === selectedId)!;
+  useEffect(() => {
+    supabase.auth.getSession().then(async ({ data: { session } }) => {
+      if (!session) {
+        router.push("/login");
+        return;
+      }
+
+      const userId = session.user.id;
+
+      // Fetch agency name
+      const { data: agency } = await supabase
+        .from("agencies")
+        .select("name")
+        .eq("id", userId)
+        .single();
+      if (agency?.name) setAgencyName(agency.name);
+
+      // Fetch enquiries, fall back to dummy data if none
+      const { data: rows } = await supabase
+        .from("enquiries")
+        .select("*")
+        .eq("user_id", userId)
+        .order("created_at", { ascending: false });
+
+      if (rows && rows.length > 0) {
+        const mapped: Enquiry[] = rows.map((r, i) => ({
+          id: i + 1,
+          name: r.lead_name ?? r.name ?? "Unknown",
+          property: r.property ?? r.property_description ?? "",
+          budget: r.budget ?? "",
+          moveDate: r.move_date ?? r.moveDate ?? "",
+          phone: r.phone ?? "",
+          score: r.score ?? 50,
+          status: (r.status as Status) ?? "needs-review",
+          source: r.source ?? "Email",
+          timeAgo: r.created_at
+            ? new Date(r.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })
+            : "",
+          aiSummary: r.ai_summary ?? r.aiSummary ?? "",
+          draftResponse: r.draft_response ?? r.draftResponse ?? "",
+        }));
+        setEnquiries(mapped);
+        setSelectedId(mapped[0].id);
+      }
+
+      setChecking(false);
+    });
+  }, [router]);
+
+  async function handleSignOut() {
+    await supabase.auth.signOut();
+    router.push("/login");
+  }
+
+  if (checking) return null;
+
+  const selected = enquiries.find((e) => e.id === selectedId) ?? enquiries[0];
   const ss = scoreStyle(selected.score);
 
   return (
@@ -232,14 +294,26 @@ export default function DashboardPage() {
           </button>
         </nav>
 
-        {/* Agency pill */}
-        <div className="px-2 pb-3">
+        {/* Agency pill + sign out */}
+        <div className="px-2 pb-3 space-y-1.5">
           <div className="flex items-center gap-2.5 px-3 py-2.5" style={{ backgroundColor: "#2C2C2E", borderRadius: 8 }}>
             <div className="w-6 h-6 rounded-full bg-sky-500 flex items-center justify-center flex-shrink-0">
               <span className="text-white font-semibold" style={{ fontSize: "9px" }}>AC</span>
             </div>
-            <span className="truncate" style={{ fontSize: "11px", color: "#D1D5DB" }}>Acme Lettings Ltd</span>
+            <span className="truncate" style={{ fontSize: "11px", color: "#D1D5DB" }}>{agencyName}</span>
           </div>
+          <button
+            onClick={handleSignOut}
+            className="w-full flex items-center gap-2 transition-colors text-left"
+            style={{ padding: "7px 8px", borderRadius: 6, color: "#6B7280", fontSize: "12px" }}
+            onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.color = "#9CA3AF"; }}
+            onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.color = "#6B7280"; }}
+          >
+            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15M12 9l-3 3m0 0l3 3m-3-3h12.75" />
+            </svg>
+            Sign out
+          </button>
         </div>
       </aside>
 
@@ -319,7 +393,7 @@ export default function DashboardPage() {
             </div>
 
             <div className="space-y-[4px]">
-              {ENQUIRIES.map((enq) => {
+              {enquiries.map((enq) => {
                 const sc = scoreStyle(enq.score);
                 const st2 = STATUS_CONFIG[enq.status];
                 const isSelected = enq.id === selectedId;
